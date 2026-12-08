@@ -2,7 +2,7 @@
   "actorSpecification": 1,
   "name": "b2bstars-kompass-scraper",
   "title": "B2BStars / Kompass Company Scraper",
-  "description": "Scrape B2B company contact data from b2bstars.com (Kompass partner): name, address, phone, website, sectors, and more.",
+  "description": "Scrape B2B company data from b2bstars.com (Kompass partner): name, website, phone, email, address, employees, revenue, founding year, sectors, and more. Supports multi-country and bulk queries.",
   "version": "0.1",
   "input": "./input_schema.json",
   "readme": "../README.md",

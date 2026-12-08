@@ -39,7 +39,7 @@
     "country": {
       "title": "Country",
       "type": "string",
-      "description": "Country where the company is located."
+      "description": "Country where the company is located (ISO code)."
     },
     "sectors": {
       "title": "Sectors",
@@ -50,6 +50,26 @@
       "title": "Rating",
       "type": "integer",
       "description": "Star rating (0–5) from the Kompass profile."
+    },
+    "employees": {
+      "title": "Employees",
+      "type": "string",
+      "description": "Employee count or range (e.g. '10-49'). Only present when includeDetails is true."
+    },
+    "revenue": {
+      "title": "Revenue",
+      "type": "string",
+      "description": "Annual revenue or turnover range. Only present when includeDetails is true."
+    },
+    "yearOfEstablishment": {
+      "title": "Year of Establishment",
+      "type": "string",
+      "description": "Year the company was founded. Only present when includeDetails is true."
+    },
+    "fax": {
+      "title": "Fax",
+      "type": "string",
+      "description": "Company fax number. Only present when includeDetails is true."
     }
   },
   "views": {
@@ -64,6 +84,9 @@
           "city",
           "country",
           "sectors",
+          "employees",
+          "revenue",
+          "yearOfEstablishment",
           "rating",
           "url",
           "address"
@@ -72,16 +95,19 @@
       "display": {
         "component": "table",
         "properties": {
-          "companyName": { "label": "Company", "format": "text" },
-          "website":     { "label": "Website", "format": "link" },
-          "phone":       { "label": "Phone",   "format": "text" },
-          "email":       { "label": "Email",   "format": "text" },
-          "city":        { "label": "City",    "format": "text" },
-          "country":     { "label": "Country", "format": "text" },
-          "sectors":     { "label": "Sectors", "format": "text" },
-          "rating":      { "label": "Rating",  "format": "number" },
-          "url":         { "label": "Profile", "format": "link" },
-          "address":     { "label": "Address", "format": "text" }
+          "companyName":         { "label": "Company",       "format": "text" },
+          "website":             { "label": "Website",       "format": "link" },
+          "phone":               { "label": "Phone",         "format": "text" },
+          "email":               { "label": "Email",         "format": "text" },
+          "city":                { "label": "City",          "format": "text" },
+          "country":             { "label": "Country",       "format": "text" },
+          "sectors":             { "label": "Sectors",       "format": "text" },
+          "employees":           { "label": "Employees",     "format": "text" },
+          "revenue":             { "label": "Revenue",       "format": "text" },
+          "yearOfEstablishment": { "label": "Founded",       "format": "text" },
+          "rating":              { "label": "Rating",        "format": "number" },
+          "url":                 { "label": "Profile",       "format": "link" },
+          "address":             { "label": "Address",       "format": "text" }
         }
       }
     }

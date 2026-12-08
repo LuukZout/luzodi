@@ -3,25 +3,50 @@
   "type": "object",
   "schemaVersion": 1,
   "properties": {
+    "searchUrls": {
+      "title": "Search URLs",
+      "type": "array",
+      "description": "One or more b2bstars.com search result URLs. If provided, all other inputs below are ignored. Example: https://www.b2bstars.com/nl/kompass/company?q=software&countries=NL",
+      "editor": "stringList",
+      "default": [],
+      "prefill": []
+    },
+    "searchQueries": {
+      "title": "Search queries",
+      "type": "array",
+      "description": "List of keywords to search for (e.g. 'software', 'construction', 'accountant'). Each query runs as a separate search. Takes precedence over the single Search query field below.",
+      "editor": "stringList",
+      "default": [],
+      "prefill": []
+    },
     "searchQuery": {
       "title": "Search query",
       "type": "string",
-      "description": "Keyword, sector, or company name to search for (e.g. 'software', 'construction', 'accountant').",
+      "description": "Single keyword, sector, or company name to search for. Use Search queries above for multiple keywords in one run.",
       "editor": "textfield",
-      "default": ""
+      "default": "",
+      "prefill": "software"
     },
     "countries": {
       "title": "Countries (ISO codes)",
-      "type": "string",
-      "description": "Comma-separated ISO country codes to filter results (e.g. NL, NL,BE, DE).",
-      "editor": "textfield",
-      "default": "NL"
+      "type": "array",
+      "description": "ISO country codes to filter results. The Kompass database covers 70+ countries — add as many as needed (e.g. NL, DE, FR, BE, GB, ES, IT). Ignored if Search URLs is provided.",
+      "editor": "stringList",
+      "default": ["NL"],
+      "prefill": ["NL"]
     },
-    "maxPages": {
-      "title": "Max pages",
+    "maxResults": {
+      "title": "Max results",
       "type": "integer",
-      "description": "Maximum number of search result pages to crawl.",
-      "default": 5
+      "description": "Maximum total number of companies to scrape across all queries and pages.",
+      "default": 100,
+      "prefill": 50
+    },
+    "includeDetails": {
+      "title": "Include full details",
+      "type": "boolean",
+      "description": "Visit each company profile page to extract website, phone, email, employees, revenue, founding year, and more. Slower but much richer data. Disable for a fast run returning only basic listing data (name, city, country, sectors, rating).",
+      "default": true
     }
   },
   "required": []
