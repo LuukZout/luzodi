@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from datetime import timedelta
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from apify import Actor
 from crawlee import ConcurrencySettings, Request
@@ -13,9 +13,22 @@ from playwright_stealth import Stealth
 SEARCH_BASE = 'https://www.b2bstars.com/nl/kompass/company'
 LABEL_LISTING = 'LISTING'
 
+ALLOWED_HOSTS = {'www.b2bstars.com', 'b2bstars.com'}
+SEARCH_PATH = re.compile(r'/[a-z]{2}/kompass/company/?')
+
 _stealth = Stealth()
 
 CONTACT_FIELDS = ['website', 'phone', 'email', 'address', 'fax', 'employees', 'revenue', 'yearOfEstablishment', 'description']
+
+
+def is_allowed_host(url: str) -> bool:
+    parts = urlsplit(url)
+    # Compare the whole netloc, so that credentials and ports are rejected too
+    return parts.scheme == 'https' and parts.netloc.lower() in ALLOWED_HOSTS
+
+
+def is_allowed_search_url(url: object) -> bool:
+    return isinstance(url, str) and is_allowed_host(url) and SEARCH_PATH.fullmatch(urlsplit(url).path) is not None
 
 
 async def main() -> None:
@@ -42,16 +55,55 @@ async def main() -> None:
         else:
             queries = ['']
 
+        rejected = [u for u in search_urls if not is_allowed_search_url(u)]
+        if rejected:
+            raise ValueError(f'searchUrls must be https://www.b2bstars.com/<lang>/kompass/company URLs, got: {rejected}')
+
+        if search_urls:
+            start_urls = search_urls
+        else:
+            start_urls = []
+            for q in queries:
+                params: dict[str, str] = {}
+                if q:
+                    params['q'] = q
+                if countries:
+                    params['countries'] = countries
+                start_urls.append(SEARCH_BASE + ('?' + urlencode(params) if params else ''))
+
         proxy_configuration = None
         if Actor.configuration.is_at_home:
             proxy_configuration = await Actor.create_proxy_configuration(
                 groups=['RESIDENTIAL'],
             )
 
-        scraped_count = 0
+        # Persisted, so that retries and migrations do not deliver or charge a company twice
+        state = await Actor.use_state(default_value={'delivered': []})
+        charging = Actor.get_charging_manager()
+        events = ['company-found', 'company-profile'] if include_details else ['company-found']
+
+        is_pay_per_event = charging.get_pricing_info().is_pay_per_event
+        out_of_budget = False
+
+        def budget_exhausted() -> bool:
+            return out_of_budget or any(charging.is_event_charge_limit_reached(event) for event in events)
+
+        async def deliver(key: str, company: dict, enriched: bool) -> None:
+            # Saves the record first and charges only for what was saved
+            nonlocal out_of_budget
+            result = await Actor.push_data(company, 'company-found')
+            # With pay-per-event, nothing charged means the budget was too small to save the record.
+            # event_charge_limit_reached can still be False then, because the dataset item fee counts too.
+            if is_pay_per_event and result.charged_count == 0:
+                out_of_budget = True
+                return
+            state['delivered'].append(key)
+            if enriched:
+                await Actor.charge(event_name='company-profile')
 
         crawler = PlaywrightCrawler(
             headless=True,
+            max_requests_per_crawl=len(start_urls) + max_results,
             proxy_configuration=proxy_configuration,
             max_request_retries=5,
             max_session_rotations=15,
@@ -69,13 +121,15 @@ async def main() -> None:
 
         @crawler.router.handler(label=LABEL_LISTING)
         async def listing_handler(context: PlaywrightCrawlingContext) -> None:
-            nonlocal scraped_count
-
-            if scraped_count >= max_results:
+            if len(state['delivered']) >= max_results or budget_exhausted():
                 return
 
             page = context.page
             Actor.log.info(f'Page: {context.request.url}')
+
+            if not is_allowed_host(page.url):
+                Actor.log.warning('Redirected away from b2bstars.com, skipping page')
+                return
 
             try:
                 await page.wait_for_selector('li.ant-list-item h1.ant-typography', timeout=30_000)
@@ -101,18 +155,23 @@ async def main() -> None:
                 }).filter(Boolean);
             }''')
 
-            remaining = max_results - scraped_count
-            companies = companies[:remaining]
+            listing_url = context.request.url
+            seen: dict[str, int] = {}
             Actor.log.info(f'{len(companies)} companies found on this page')
 
-            # Charge for basic listing data regardless of includeDetails
-            for _ in companies:
-                await Actor.charge(event_name='company-found')
+            for company in companies:
+                if len(state['delivered']) >= max_results or budget_exhausted():
+                    break
 
-            if include_details:
-                listing_url = context.request.url
-                for company in companies:
-                    name = company['companyName']
+                name = company['companyName']
+                identity = f'{name}|{company["city"]}|{company["country"]}'
+                seen[identity] = seen.get(identity, 0) + 1
+                key = f'{listing_url}|{identity}|{seen[identity]}'
+                if key in state['delivered']:
+                    continue
+
+                enriched = False
+                if include_details:
                     try:
                         await page.wait_for_selector('li.ant-list-item h1.ant-typography', timeout=10_000)
 
@@ -124,8 +183,7 @@ async def main() -> None:
                                 break
 
                         if not target_h1:
-                            Actor.log.warning(f'  {name}: not found in DOM, skipping')
-                            continue
+                            raise LookupError('not found in DOM')
 
                         pre_url = page.url
                         await target_h1.click()
@@ -153,23 +211,27 @@ async def main() -> None:
                         }}''')
                         company.update(contact)
                         Actor.log.info(f'  {name}: {company["url"]} | web={contact.get("website", "")} tel={contact.get("phone", "")}')
-
-                        await Actor.charge(event_name='company-profile')
-                        await page.go_back(wait_until='domcontentloaded')
-
+                        enriched = True
                     except Exception as e:
                         Actor.log.warning(f'Detail capture failed for {name}: {e}')
-                        if page.url != listing_url:
-                            try:
-                                await page.go_back(wait_until='domcontentloaded')
-                            except Exception:
-                                await page.goto(listing_url, wait_until='domcontentloaded')
 
-            await Actor.push_data(companies)
-            scraped_count += len(companies)
-            Actor.log.info(f'Total scraped: {scraped_count}/{max_results}')
+                # Outside the try block: storage and charging errors must not be swallowed
+                await deliver(key, company, enriched)
 
-            if scraped_count >= max_results:
+                if include_details and page.url != listing_url:
+                    try:
+                        await page.go_back(wait_until='domcontentloaded')
+                    except Exception:
+                        await page.goto(listing_url, wait_until='domcontentloaded')
+
+            Actor.log.info(f'Total scraped: {len(state["delivered"])}/{max_results}')
+
+            if budget_exhausted():
+                Actor.log.info('Charge limit reached, stopping')
+                crawler.stop()
+                return
+
+            if len(state['delivered']) >= max_results:
                 return
 
             # Pagination
@@ -184,21 +246,10 @@ async def main() -> None:
                 Actor.log.info(f'Next page: {next_url}')
                 await context.add_requests([Request.from_url(next_url, label=LABEL_LISTING)])
 
-        if search_urls:
-            start_requests = [Request.from_url(u, label=LABEL_LISTING) for u in search_urls]
-        else:
-            start_requests = []
-            for q in queries:
-                params: dict[str, str] = {}
-                if q:
-                    params['q'] = q
-                if countries:
-                    params['countries'] = countries
-                url = SEARCH_BASE + ('?' + urlencode(params) if params else '')
-                Actor.log.info(f'Start URL: {url}')
-                start_requests.append(Request.from_url(url, label=LABEL_LISTING))
+        for url in start_urls:
+            Actor.log.info(f'Start URL: {url}')
 
-        await crawler.run(start_requests)
+        await crawler.run([Request.from_url(u, label=LABEL_LISTING) for u in start_urls])
 
 
 if __name__ == '__main__':
